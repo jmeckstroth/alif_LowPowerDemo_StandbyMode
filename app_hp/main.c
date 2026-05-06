@@ -16,9 +16,26 @@
 #include <lptimer.h>
 #include <uart.h>
 #include <pm.h>
+#include "Driver_IO.h"
+#include "board_config.h"
 
 #define MHU_VAL 0x1234
 volatile uint32_t mhu_rx_value;
+
+#define _GET_DRIVER_REF(ref, peri, chan) \
+    extern ARM_DRIVER_##peri Driver_##peri##chan; \
+    static ARM_DRIVER_##peri * ref = &Driver_##peri##chan;
+#define GET_DRIVER_REF(ref, peri, chan) _GET_DRIVER_REF(ref, peri, chan)
+
+#if defined(BOARD_RGB_LED_INSTANCE) && (BOARD_RGB_LED_INSTANCE == 0)
+GET_DRIVER_REF(gpio_r, GPIO, BOARD_LEDRGB0_R_GPIO_PORT);
+#define BOARD_LEDRGB_R_GPIO_PIN BOARD_LEDRGB0_R_GPIO_PIN
+#else
+GET_DRIVER_REF(gpio_r, GPIO, BOARD_LEDRGB1_R_GPIO_PORT);
+#define BOARD_LEDRGB_R_GPIO_PIN BOARD_LEDRGB1_R_GPIO_PIN
+#endif
+
+static bool g_led_initialized = false;
 
 volatile uint32_t ms_ticks;
 void SysTick_Handler (void) { ms_ticks++; }
@@ -133,6 +150,30 @@ static void uart_update()
 #endif
 }
 
+static void hp_led_init(void)
+{
+    int32_t ret = board_pins_config();
+    if (ret != 0) {
+        return;
+    }
+
+    gpio_r->Initialize(BOARD_LEDRGB_R_GPIO_PIN, NULL);
+    gpio_r->PowerControl(BOARD_LEDRGB_R_GPIO_PIN, ARM_POWER_FULL);
+    gpio_r->SetDirection(BOARD_LEDRGB_R_GPIO_PIN, GPIO_PIN_DIRECTION_OUTPUT);
+    gpio_r->SetValue(BOARD_LEDRGB_R_GPIO_PIN, GPIO_PIN_OUTPUT_STATE_LOW);
+    g_led_initialized = true;
+}
+
+static void hp_led_set(bool on)
+{
+    if (!g_led_initialized) {
+        return;
+    }
+
+    gpio_r->SetValue(BOARD_LEDRGB_R_GPIO_PIN,
+                     on ? GPIO_PIN_OUTPUT_STATE_HIGH : GPIO_PIN_OUTPUT_STATE_LOW);
+}
+
 int main (void)
 {
     ms_ticks = 0;
@@ -142,11 +183,15 @@ int main (void)
     SystemAPBClock = SystemAXIClock >> 2;
     SysTick_Config(SystemCoreClock/1000);
     uart_init();
+    hp_led_init();
+    hp_led_set(false);
 
     bool wake_event = PrintPendingIRQ();
     if (wake_event) {
+        hp_led_set(true);
         boot_from_standby();
         execute_while1_rtsshp();
+        hp_led_set(false);
         enter_standby();
     }
     else {
